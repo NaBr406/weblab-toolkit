@@ -389,6 +389,21 @@ foreach ($f in $subs) {
         if (-not $realNode) { $realNode = $doc.CreateElement('RealResult'); $para.AppendChild($realNode) | Out-Null }
         $std = [string]$stdNode.InnerText; $real = [string]$realNode.InnerText
         $hasRule = [bool]$para.SelectSingleNode('JudgeRule/Rule')
+        $vtNode = $para.SelectSingleNode('VarType')
+        $vt = if ($vtNode) { [string]$vtNode.InnerText } else { '' }
+        $pnNode0 = $para.SelectSingleNode('Name')
+        $pn0 = if ($pnNode0) { [string]$pnNode0.InnerText } else { '' }
+
+        # -Fill 命中就直接双写，单值型 / 表格型(TList) 通用。
+        # TList 的数据存在父节点的 StdResult 里，形如 "(表头);(1,a,b,c);(2,...)"，
+        # 子 Para 只是列定义 —— 所以表格也要走这条，别指望下面的分支。
+        if ($Fill -and $pn0 -and $Fill.ContainsKey($pn0)) {
+            $fv = [string]$Fill[$pn0]
+            $realNode.InnerText = $fv
+            $stdNode.InnerText  = $fv
+            $filled++
+            continue
+        }
 
         # 表格型：(...);(...);(...)
         if ($std.Contains(';') -and $real.Contains(';')) {
@@ -425,6 +440,13 @@ foreach ($f in $subs) {
             }
             $realNode.InnerText = $hdr + ';' + ($out -join ';')
             $stdNode.InnerText  = $hdr + ';' + ($stdRows -join ';')
+        }
+        elseif ((-not (Test-Placeholder $std)) -and $hasRule -and $vt -eq 'double' -and ($std -match '^(?i)(true|false)$')) {
+            # 布尔语义但 VarType=double、判分走 Rule 数值区间（StdValue=1, ±1%）。
+            # 照抄 "True" 服务端解析 double 失败 → 判 0 分（TXQXTagZB 就是这样丢了 6 分）。
+            # 写成 1/0 才能落进 StdValue 的误差带。
+            $bv = if ($std -match '^(?i)true$') { '1' } else { '0' }
+            $realNode.InnerText = $bv; $stdNode.InnerText = $bv; $filled++
         }
         elseif (-not (Test-Placeholder $std)) { $realNode.InnerText = $std; $filled++ }
         elseif (-not (Test-Placeholder $real)) { $stdNode.InnerText = $real; $mirrored++ }
